@@ -1,0 +1,93 @@
+{{- if .Values.tao_api.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tao-toolkit.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tao-toolkit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tao-api
+spec:
+  replicas: {{ .Values.tao_api.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tao-toolkit.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: tao-api
+  template:
+    metadata:
+      labels:
+        {{- include "tao-toolkit.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: tao-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.tao_api.service.port }}"
+        prometheus.io/path: "/metrics"
+    spec:
+      {{- with .Values.tao_api.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "tao-toolkit.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      containers:
+        - name: tao-api
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.global.registry }}/{{ .Values.tao_api.image.repository }}:{{ .Values.tao_api.image.tag }}"
+          imagePullPolicy: {{ .Values.tao_api.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.tao_api.service.port }}
+              protocol: TCP
+          env:
+            - name: NGC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tao-toolkit.fullname" . }}-ngc-secret
+                  key: apiKey
+            {{- range .Values.tao_api.env }}
+            - name: {{ .name }}
+              value: {{ .value | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.tao_api.resources | nindent 12 }}
+          volumeMounts:
+            - name: datasets
+              mountPath: {{ .Values.tao_api.storage.datasets.path }}
+            - name: models
+              mountPath: {{ .Values.tao_api.storage.models.path }}
+            - name: results
+              mountPath: {{ .Values.tao_api.storage.results.path }}
+            - name: config
+              mountPath: /app/config
+          livenessProbe:
+            {{- toYaml .Values.tao_api.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.tao_api.readinessProbe | nindent 12 }}
+      volumes:
+        - name: datasets
+          persistentVolumeClaim:
+            claimName: {{ include "tao-toolkit.fullname" . }}-datasets-pvc
+        - name: models
+          persistentVolumeClaim:
+            claimName: {{ include "tao-toolkit.fullname" . }}-models-pvc
+        - name: results
+          persistentVolumeClaim:
+            claimName: {{ include "tao-toolkit.fullname" . }}-results-pvc
+        - name: config
+          configMap:
+            name: {{ include "tao-toolkit.fullname" . }}-config
+      {{- with .Values.tao_api.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tao_api.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tao_api.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

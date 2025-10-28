@@ -1,0 +1,21 @@
+apiVersion: v2
+name: tao-toolkit
+description: NVIDIA TAO Toolkit integration for AIOS
+type: application
+version: 1.0.0
+appVersion: "5.5.0"
+home: https://developer.nvidia.com/tao-toolkit
+sources:
+  - https://github.com/NVIDIA/tao-toolkit
+maintainers:
+  - name: AIOS Team
+    email: team@aios.io
+keywords:
+  - machine-learning
+  - mlops
+  - nvidia
+  - tao
+  - aios
+annotations:
+  category: AI/ML
+  licenses: Apache-2.0

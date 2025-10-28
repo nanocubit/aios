@@ -1,0 +1,366 @@
+# Airbyte Connections Configuration
+# Knowledge Torus Platform - Enterprise Data Ingestion
+
+connections:
+  # PostgreSQL to Kafka for RAG processing
+  - name: "postgres-to-kafka-rag"
+    source: 
+      name: "production-postgres"
+      type: "postgres"
+      config:
+        host: "prod-db.internal.company.com"
+        port: 5432
+        database: "business_operations"
+        schema: "public"
+        tables: 
+          - name: "customers"
+            sync_mode: "incremental"
+            cursor_field: ["updated_at"]
+            destination_sync_mode: "append"
+          - name: "orders"
+            sync_mode: "incremental" 
+            cursor_field: ["created_at"]
+            destination_sync_mode: "append"
+          - name: "products"
+            sync_mode: "incremental"
+            cursor_field: ["updated_at"]
+            destination_sync_mode: "append"
+          - name: "inventory"
+            sync_mode: "incremental"
+            cursor_field: ["last_updated"]
+            destination_sync_mode: "append"
+        replication_method: "standard"
+        ssl_mode: "require"
+        
+    destination:
+      name: "knowledge-kafka-rag"
+      type: "kafka"
+      config:
+        bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+        topic_pattern: "airbyte.raw.postgres.{table}"
+        protocol: "SASL_SSL"
+        sasl_mechanism: "AWS_MSK_IAM"
+        message_format: "json"
+        compression_type: "gzip"
+        
+    schedule:
+      type: "cron"
+      cron_expression: "0 */2 * * *"  # Every 2 hours
+      
+    transformations:
+      - type: "add_timestamp"
+        config:
+          field_name: "airbyte_synced_at"
+      - type: "add_metadata"
+        config:
+          source: "postgres"
+          pipeline: "rag"
+          
+    catalog:
+      streams:
+        - name: "public.customers"
+          sync_mode: "incremental"
+          cursor_field: ["updated_at"]
+          destination_sync_mode: "append"
+          primary_key: ["customer_id"]
+        - name: "public.orders"
+          sync_mode: "incremental" 
+          cursor_field: ["created_at"]
+          destination_sync_mode: "append"
+          primary_key: ["order_id"]
+
+  # MongoDB to Kafka for KAG processing
+  - name: "mongodb-to-kafka-kag"
+    source:
+      name: "user-profiles-mongodb"
+      type: "mongodb"
+      config:
+        connection_string: "mongodb://${mongo_user}:${mongo_password}@mongodb:27017"
+        database: "user_profiles"
+        collection: "profiles"
+        change_stream: true
+        full_document: "updateLookup"
+        
+    destination:
+      name: "knowledge-kafka-kag"
+      type: "kafka"
+      config:
+        bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+        topic: "airbyte.raw.mongodb.profiles"
+        protocol: "SASL_SSL"
+        sasl_mechanism: "AWS_MSK_IAM"
+        message_format: "json"
+        
+    schedule:
+      type: "continuous"  # Real-time CDC
+      
+    transformations:
+      - type: "flatten_nested_objects"
+        config:
+          max_depth: 3
+      - type: "add_metadata"
+        config:
+          source: "mongodb"
+          pipeline: "kag"
+
+  # S3 Documents to Docling for document processing
+  - name: "s3-documents-to-docling"
+    source:
+      name: "incoming-documents"
+      type: "s3"
+      config:
+        bucket: "external-documents-${account_id}"
+        prefix: "incoming/"
+        file_format: "unstructured"
+        file_pattern: "**.pdf,**.docx,**.txt,**.csv,**.json"
+        extract_metadata: true
+        extract_text: true
+        
+    destination:
+      name: "docling-kafka"
+      type: "kafka"
+      config:
+        bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+        topic: "docling.raw"
+        protocol: "SASL_SSL"
+        sasl_mechanism: "AWS_MSK_IAM"
+        message_format: "json"
+        
+    schedule:
+      type: "cron"
+      cron_expression: "*/15 * * * *"  # Every 15 minutes
+      
+    transformations:
+      - type: "document_parser"
+        config:
+          extract_tables: true
+          extract_images: true
+          ocr_enabled: true
+      - type: "add_metadata"
+        config:
+          source: "s3"
+          pipeline: "docling"
+
+  # ClickHouse Analytics to Kafka for CAG processing
+  - name: "clickhouse-to-kafka-cag"
+    source:
+      name: "analytics-clickhouse"
+      type: "clickhouse"
+      config:
+        host: "clickhouse.analytics.internal"
+        port: 8123
+        database: "analytics"
+        username: "${clickhouse_user}"
+        password: "${clickhouse_password}"
+        tables:
+          - name: "user_events"
+            sync_mode: "incremental"
+            cursor_field: ["event_timestamp"]
+          - name: "system_metrics"
+            sync_mode: "incremental"
+            cursor_field: ["timestamp"]
+            
+    destination:
+      name: "knowledge-kafka-cag"
+      type: "kafka"
+      config:
+        bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+        topic_pattern: "airbyte.raw.clickhouse.{table}"
+        protocol: "SASL_SSL"
+        sasl_mechanism: "AWS_MSK_IAM"
+        message_format: "json"
+        
+    schedule:
+      type: "cron"
+      cron_expression: "0 */4 * * *"  # Every 4 hours
+      
+    transformations:
+      - type: "time_window_aggregation"
+        config:
+          window_size: "1h"
+          aggregation_functions: ["count", "avg", "sum"]
+      - type: "add_metadata"
+        config:
+          source: "clickhouse"
+          pipeline: "cag"
+
+  # Salesforce to Kafka for CRM integration
+  - name: "salesforce-to-kafka-crm"
+    source:
+      name: "salesforce-crm"
+      type: "salesforce"
+      config:
+        client_id: "${SALESFORCE_CLIENT_ID}"
+        client_secret: "${SALESFORCE_CLIENT_SECRET}"
+        refresh_token: "${SALESFORCE_REFRESH_TOKEN}"
+        objects:
+          - "Account"
+          - "Contact"
+          - "Opportunity"
+          - "Case"
+          
+    destination:
+      name: "knowledge-kafka-crm"
+      type: "kafka"
+      config:
+        bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+        topic_pattern: "airbyte.raw.salesforce.{object}"
+        protocol: "SASL_SSL"
+        sasl_mechanism: "AWS_MSK_IAM"
+        message_format: "json"
+        
+    schedule:
+      type: "cron"
+      cron_expression: "0 */6 * * *"  # Every 6 hours
+      
+    transformations:
+      - type: "salesforce_field_normalization"
+        config:
+          remove_prefixes: true
+          convert_timestamps: true
+      - type: "add_metadata"
+        config:
+          source: "salesforce"
+          pipeline: "crm"
+
+  # Zendesk to Kafka for support integration
+  - name: "zendesk-to-kafka-support"
+    source:
+      name: "zendesk-support"
+      type: "zendesk"
+      config:
+        subdomain: "${ZENDESK_SUBDOMAIN}"
+        api_token: "${ZENDESK_API_TOKEN}"
+        email: "${ZENDESK_EMAIL}"
+        objects:
+          - "tickets"
+          - "users"
+          - "organizations"
+          
+    destination:
+      name: "knowledge-kafka-support"
+      type: "kafka"
+      config:
+        bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+        topic_pattern: "airbyte.raw.zendesk.{object}"
+        protocol: "SASL_SSL"
+        sasl_mechanism: "AWS_MSK_IAM"
+        message_format: "json"
+        
+    schedule:
+      type: "cron"
+      cron_expression: "0 */3 * * *"  # Every 3 hours
+      
+    transformations:
+      - type: "sentiment_analysis"
+        config:
+          text_fields: ["description", "subject"]
+          model: "bert-base-uncased"
+      - type: "add_metadata"
+        config:
+          source: "zendesk"
+          pipeline: "support"
+
+# Global configuration
+global:
+  # Default transformation settings
+  transformations:
+    - type: "data_quality_check"
+      config:
+        null_check: true
+        duplicate_check: true
+        schema_validation: true
+    - type: "pii_detection"
+      config:
+        enabled: true
+        action: "mask"
+        fields: ["email", "phone", "ssn", "credit_card"]
+        
+  # Default monitoring settings
+  monitoring:
+    metrics_enabled: true
+    logs_enabled: true
+    alerts_enabled: true
+    alert_channels:
+      - type: "slack"
+        webhook_url: "${SLACK_WEBHOOK_URL}"
+      - type: "email"
+        recipients: ["data-team@company.com"]
+        
+  # Default security settings
+  security:
+    encryption_at_rest: true
+    encryption_in_transit: true
+    access_control: "rbac"
+    audit_logging: true
+    
+  # Default performance settings
+  performance:
+    batch_size: 1000
+    max_concurrent_connections: 5
+    connection_timeout: 30
+    read_timeout: 60
+    
+# Connection groups for logical organization
+connection_groups:
+  - name: "core-business-data"
+    description: "Core business data for RAG processing"
+    connections:
+      - "postgres-to-kafka-rag"
+      - "mongodb-to-kafka-kag"
+      
+  - name: "document-processing"
+    description: "Document processing pipeline"
+    connections:
+      - "s3-documents-to-docling"
+      
+  - name: "analytics-data"
+    description: "Analytics data for CAG processing"
+    connections:
+      - "clickhouse-to-kafka-cag"
+      
+  - name: "crm-integration"
+    description: "CRM and support data"
+    connections:
+      - "salesforce-to-kafka-crm"
+      - "zendesk-to-kafka-support"
+
+# Data quality rules
+data_quality_rules:
+  - name: "required_fields_check"
+    description: "Check for required fields"
+    applies_to: ["*"]
+    rules:
+      - field: "id"
+        required: true
+        type: "string"
+      - field: "created_at"
+        required: true
+        type: "timestamp"
+        
+  - name: "data_freshness_check"
+    description: "Check data freshness"
+    applies_to: ["postgres-to-kafka-rag", "mongodb-to-kafka-kag"]
+    rules:
+      - field: "updated_at"
+        max_age_hours: 24
+        
+  - name: "pii_detection"
+    description: "Detect and mask PII data"
+    applies_to: ["*"]
+    patterns:
+      - regex: "\\b\\d{3}-\\d{2}-\\d{4}\\b"  # SSN
+        action: "mask"
+      - regex: "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Z|a-z]{2,}\\b"  # Email
+        action: "mask"
+
+# Schema evolution settings
+schema_evolution:
+  enabled: true
+  auto_add_columns: true
+  auto_change_types: false
+  notification_channels:
+    - type: "slack"
+      webhook_url: "${SLACK_WEBHOOK_URL}"
+    - type: "email"
+      recipients: ["data-engineers@company.com"]

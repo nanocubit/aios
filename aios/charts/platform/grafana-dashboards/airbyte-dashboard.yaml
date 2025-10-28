@@ -1,0 +1,588 @@
+# Grafana Dashboard for Airbyte Monitoring
+# Knowledge Torus Platform - Enterprise Data Ingestion
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-airbyte-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app: grafana
+    component: airbyte-monitoring
+data:
+  airbyte-dashboard.json: |
+    {
+      "dashboard": {
+        "id": null,
+        "title": "Airbyte Data Integration - Knowledge Torus Platform",
+        "tags": ["airbyte", "data-ingestion", "knowledge-torus"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Sync Success Rate",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 6, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "rate(airbyte_sync_success_total[5m]) / rate(airbyte_sync_total[5m]) * 100",
+                "legendFormat": "Success Rate",
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "min": 0,
+                "max": 100,
+                "thresholds": {
+                  "steps": [
+                    {"color": "red", "value": 0},
+                    {"color": "yellow", "value": 80},
+                    {"color": "green", "value": 95}
+                  ]
+                }
+              }
+            },
+            "options": {
+              "reduceOptions": {
+                "values": false,
+                "calcs": ["lastNotNull"],
+                "fields": ""
+              },
+              "orientation": "auto",
+              "textMode": "auto",
+              "colorMode": "value"
+            }
+          },
+          {
+            "id": 2,
+            "title": "Active Connections",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 6, "x": 6, "y": 0},
+            "targets": [
+              {
+                "expr": "airbyte_active_connections",
+                "legendFormat": "Active Connections",
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "thresholds": {
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "red", "value": 80}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 3,
+            "title": "Records Processed (Last Hour)",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 6, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "increase(airbyte_records_processed_total[1h])",
+                "legendFormat": "Records Processed",
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "thresholds": {
+                  "steps": [
+                    {"color": "green", "value": null}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 4,
+            "title": "Data Volume (Last Hour)",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 6, "x": 18, "y": 0},
+            "targets": [
+              {
+                "expr": "increase(airbyte_bytes_processed_total[1h])",
+                "legendFormat": "Bytes Processed",
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "bytes",
+                "thresholds": {
+                  "steps": [
+                    {"color": "green", "value": null}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 5,
+            "title": "Sync Throughput",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "rate(airbyte_records_processed_total[5m])",
+                "legendFormat": "{{connection_id}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Records/sec",
+                "min": 0
+              }
+            ],
+            "xAxes": [
+              {
+                "mode": "time"
+              }
+            ]
+          },
+          {
+            "id": 6,
+            "title": "Sync Duration",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.95, rate(airbyte_sync_duration_seconds_bucket[5m]))",
+                "legendFormat": "95th percentile",
+                "refId": "A"
+              },
+              {
+                "expr": "histogram_quantile(0.50, rate(airbyte_sync_duration_seconds_bucket[5m]))",
+                "legendFormat": "50th percentile",
+                "refId": "B"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Duration (seconds)",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 7,
+            "title": "Connection Status",
+            "type": "table",
+            "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+            "targets": [
+              {
+                "expr": "airbyte_connection_status",
+                "legendFormat": "{{connection_id}}",
+                "refId": "A",
+                "format": "table"
+              }
+            ],
+            "transformations": [
+              {
+                "id": "organize",
+                "options": {
+                  "excludeByName": {
+                    "Time": true
+                  },
+                  "indexByName": {},
+                  "renameByName": {
+                    "connection_id": "Connection",
+                    "status": "Status",
+                    "last_sync": "Last Sync",
+                    "records_synced": "Records Synced"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": 8,
+            "title": "Error Rate by Connection",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+            "targets": [
+              {
+                "expr": "rate(airbyte_sync_errors_total[5m])",
+                "legendFormat": "{{connection_id}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Errors/sec",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 9,
+            "title": "Kafka Message Lag",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+            "targets": [
+              {
+                "expr": "kafka_consumer_lag_sum{consumer_group=\"airbyte-connect-cluster\"}",
+                "legendFormat": "{{topic}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Messages Lag",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 10,
+            "title": "Source System Health",
+            "type": "table",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32},
+            "targets": [
+              {
+                "expr": "airbyte_source_health",
+                "legendFormat": "{{source_type}}",
+                "refId": "A",
+                "format": "table"
+              }
+            ],
+            "transformations": [
+              {
+                "id": "organize",
+                "options": {
+                  "excludeByName": {
+                    "Time": true
+                  },
+                  "renameByName": {
+                    "source_type": "Source Type",
+                    "source_name": "Source Name",
+                    "status": "Status",
+                    "last_check": "Last Check",
+                    "response_time": "Response Time"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": 11,
+            "title": "Data Quality Metrics",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 32},
+            "targets": [
+              {
+                "expr": "airbyte_data_quality_score",
+                "legendFormat": "{{connection_id}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Quality Score",
+                "min": 0,
+                "max": 100
+              }
+            ]
+          },
+          {
+            "id": 12,
+            "title": "Resource Usage",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 24, "x": 0, "y": 40},
+            "targets": [
+              {
+                "expr": "rate(container_cpu_usage_seconds_total{pod=~\"airbyte-.*\"}[5m])",
+                "legendFormat": "CPU - {{pod}}",
+                "refId": "A"
+              },
+              {
+                "expr": "container_memory_usage_bytes{pod=~\"airbyte-.*\"} / 1024 / 1024",
+                "legendFormat": "Memory - {{pod}}",
+                "refId": "B"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "CPU (cores) / Memory (MB)",
+                "min": 0
+              }
+            ]
+          }
+        ],
+        "time": {
+          "from": "now-1h",
+          "to": "now"
+        },
+        "refresh": "30s"
+      }
+    }
+
+  # Additional dashboard for Kafka Connect monitoring
+  kafka-connect-dashboard.json: |
+    {
+      "dashboard": {
+        "id": null,
+        "title": "Kafka Connect - Airbyte Integration",
+        "tags": ["kafka-connect", "airbyte", "streaming"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Connector Status",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 8, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "kafka_connect_connector_status{state=\"RUNNING\"}",
+                "legendFormat": "Running",
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "short",
+                "thresholds": {
+                  "steps": [
+                    {"color": "red", "value": 0},
+                    {"color": "green", "value": 1}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 2,
+            "title": "Throughput",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 16, "x": 8, "y": 0},
+            "targets": [
+              {
+                "expr": "rate(kafka_connect_sink_record_send_total[5m])",
+                "legendFormat": "{{connector}} - {{task}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Records/sec",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Consumer Lag",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 24, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "kafka_consumer_lag_sum{consumer_group=\"airbyte-connect-cluster\"}",
+                "legendFormat": "{{topic}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Messages Lag",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Error Rate",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+            "targets": [
+              {
+                "expr": "rate(kafka_connect_sink_record_error_total[5m])",
+                "legendFormat": "{{connector}}",
+                "refId": "A"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Errors/sec",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 5,
+            "title": "Task Status",
+            "type": "table",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+            "targets": [
+              {
+                "expr": "kafka_connect_task_status",
+                "legendFormat": "{{connector}}-{{task}}",
+                "refId": "A",
+                "format": "table"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "from": "now-1h",
+          "to": "now"
+        },
+        "refresh": "30s"
+      }
+    }
+
+  # Dashboard for Data Pipeline Overview
+  data-pipeline-dashboard.json: |
+    {
+      "dashboard": {
+        "id": null,
+        "title": "Data Pipeline Overview - RAG/KAG/CAG",
+        "tags": ["data-pipeline", "rag", "kag", "cag", "knowledge-torus"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Pipeline Health",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 6, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "avg(up{job=~\"(rag|kag|cag|airbyte).*\"})",
+                "legendFormat": "Health Score",
+                "refId": "A"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "min": 0,
+                "max": 100,
+                "thresholds": {
+                  "steps": [
+                    {"color": "red", "value": 0},
+                    {"color": "yellow", "value": 80},
+                    {"color": "green", "value": 95}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "id": 2,
+            "title": "RAG Processing Rate",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 6, "x": 6, "y": 0},
+            "targets": [
+              {
+                "expr": "rate(rag_documents_processed_total[5m])",
+                "legendFormat": "Documents/sec",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "title": "KAG Entity Extraction",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 6, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "rate(kag_entities_extracted_total[5m])",
+                "legendFormat": "Entities/sec",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 4,
+            "title": "CAG Event Processing",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 6, "x": 18, "y": 0},
+            "targets": [
+              {
+                "expr": "rate(cag_events_processed_total[5m])",
+                "legendFormat": "Events/sec",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 5,
+            "title": "End-to-End Latency",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 24, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.95, rate(data_pipeline_latency_seconds_bucket[5m]))",
+                "legendFormat": "95th percentile - {{stage}}",
+                "refId": "A"
+              },
+              {
+                "expr": "histogram_quantile(0.50, rate(data_pipeline_latency_seconds_bucket[5m]))",
+                "legendFormat": "50th percentile - {{stage}}",
+                "refId": "B"
+              }
+            ],
+            "yAxes": [
+              {
+                "label": "Latency (seconds)",
+                "min": 0
+              }
+            ]
+          },
+          {
+            "id": 6,
+            "title": "Knowledge Graph Size",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 8, "x": 0, "y": 16},
+            "targets": [
+              {
+                "expr": "kag_graph_entities_total + kag_graph_relations_total",
+                "legendFormat": "Total Nodes",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 7,
+            "title": "Vector DB Size",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 8, "x": 8, "y": 16},
+            "targets": [
+              {
+                "expr": "rag_vector_db_documents_total",
+                "legendFormat": "Documents",
+                "refId": "A"
+              }
+            ]
+          },
+          {
+            "id": 8,
+            "title": "Causal Models",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 8, "x": 16, "y": 16},
+            "targets": [
+              {
+                "expr": "cag_active_models_total",
+                "legendFormat": "Active Models",
+                "refId": "A"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "from": "now-1h",
+          "to": "now"
+        },
+        "refresh": "30s"
+      }
+    }

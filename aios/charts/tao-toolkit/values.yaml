@@ -1,0 +1,519 @@
+# NVIDIA TAO Toolkit Helm Chart Values
+# AIOS Integration Configuration
+
+global:
+  # NGC API ключ для доступа к NVIDIA GPU Cloud
+  ngc_api_key: ""
+  
+  # Registry для NVIDIA образов
+  registry: nvcr.io/nvidia/tao
+  
+  # Версия TAO Toolkit
+  tao_version: "5.5.0"
+  
+  # Namespace для развертывания
+  namespace: "aios-tao"
+  
+  # Storage классы
+  storageClass:
+    fast: "fast-ssd"
+    standard: "standard"
+
+# TAO API Service Configuration
+tao_api:
+  enabled: true
+  replicaCount: 3
+  
+  image:
+    repository: "tao-toolkit-api"
+    tag: "5.5.0"
+    pullPolicy: "IfNotPresent"
+  
+  service:
+    type: ClusterIP
+    port: 3000
+    annotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "3000"
+      prometheus.io/path: "/metrics"
+  
+  resources:
+    requests:
+      cpu: "4"
+      memory: "16Gi"
+      nvidia.com/gpu: 2
+    limits:
+      cpu: "8"
+      memory: "32Gi"
+      nvidia.com/gpu: 4
+  
+  # Конфигурация хранилища
+  storage:
+    datasets:
+      path: "/datasets"
+      pvc:
+        storageClassName: "fast-ssd"
+        size: "1Ti"
+        accessModes: ["ReadWriteMany"]
+    
+    models:
+      path: "/models"
+      pvc:
+        storageClassName: "fast-ssd"
+        size: "2Ti"
+        accessModes: ["ReadWriteMany"]
+    
+    results:
+      path: "/results"
+      pvc:
+        storageClassName: "standard"
+        size: "500Gi"
+        accessModes: ["ReadWriteMany"]
+  
+  # Health checks
+  livenessProbe:
+    httpGet:
+      path: "/health"
+      port: 3000
+    initialDelaySeconds: 60
+    periodSeconds: 30
+    timeoutSeconds: 10
+    failureThreshold: 3
+  
+  readinessProbe:
+    httpGet:
+      path: "/ready"
+      port: 3000
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  
+  # Environment variables
+  env:
+    - name: TAO_API_PORT
+      value: "3000"
+    - name: LOG_LEVEL
+      value: "INFO"
+    - name: MAX_CONCURRENT_TASKS
+      value: "10"
+  
+  # Node selector для GPU нод
+  nodeSelector:
+    accelerator: "nvidia-tesla"
+  
+  # Tolerations для GPU нод
+  tolerations:
+    - key: "nvidia.com/gpu"
+      operator: "Exists"
+      effect: "NoSchedule"
+
+# TAO UI Configuration
+tao_ui:
+  enabled: true
+  replicaCount: 1
+  
+  image:
+    repository: "tao-toolkit-ui"
+    tag: "5.5.0"
+    pullPolicy: "IfNotPresent"
+  
+  service:
+    type: LoadBalancer
+    port: 80
+    annotations: {}
+  
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "2"
+      memory: "4Gi"
+  
+  env:
+    - name: API_ENDPOINT
+      value: "http://tao-toolkit-api-service:3000"
+    - name: UI_PORT
+      value: "80"
+
+# AIOS Integration Configuration
+aios_integration:
+  enabled: true
+  agent_service: "aios-modelops-agent"
+  namespace: "aios-agents"
+  
+  # Конфигурация агента
+  agent:
+    image:
+      repository: "aios/tao-modelops-agent"
+      tag: "latest"
+      pullPolicy: "Always"
+    
+    resources:
+      requests:
+        cpu: "2"
+        memory: "8Gi"
+      limits:
+        cpu: "4"
+        memory: "16Gi"
+    
+    env:
+      - name: TAO_API_URL
+        value: "http://tao-toolkit-api-service:3000"
+      - name: AGENT_NAME
+        value: "tao_modelops"
+      - name: LOG_LEVEL
+        value: "INFO"
+
+# DeepStream Integration
+deepstream:
+  enabled: true
+  
+  # Конфигурация DeepStream сервисов
+  pipelines:
+    enabled: true
+    default_config:
+      batch_size: 1
+      interval: 1
+      gpu_id: 0
+      precision: "fp16"
+  
+  # Ресурсы для pipeline
+  resources:
+    requests:
+      cpu: "2"
+      memory: "4Gi"
+      nvidia.com/gpu: 1
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+      nvidia.com/gpu: 1
+
+# Monitoring Configuration
+monitoring:
+  enabled: true
+  
+  # Prometheus
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      interval: 30s
+      scrapeTimeout: 10s
+    
+    # Правила алертов
+    rules:
+      enabled: true
+      alerts:
+        - alert: TAOAPIDown
+          expr: up{job="tao-api"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "TAO API is down"
+            description: "TAO API has been down for more than 5 minutes"
+        
+        - alert: HighGPUUtilization
+          expr: nvidia_gpu_utilization_gpu > 90
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High GPU utilization"
+            description: "GPU utilization is above 90% for more than 10 minutes"
+        
+        - alert: TrainingTaskFailed
+          expr: tao_training_tasks_failed_total > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Training task failed"
+            description: "One or more training tasks have failed"
+  
+  # Grafana
+  grafana:
+    enabled: true
+    dashboards:
+      enabled: true
+      configMaps:
+        - name: "tao-metrics-dashboard"
+          key: "tao-dashboard.json"
+    
+    # Дашборды
+    dashboardsConfig:
+      tao-dashboard:
+        title: "TAO Toolkit Metrics"
+        panels:
+          - title: "Training Tasks"
+            type: "stat"
+            targets:
+              - expr: "tao_training_tasks_total"
+          
+          - title: "GPU Utilization"
+            type: "graph"
+            targets:
+              - expr: "nvidia_gpu_utilization_gpu"
+          
+          - title: "Model Accuracy"
+            type: "graph"
+            targets:
+              - expr: "tao_model_accuracy"
+
+# Network Policies
+networkPolicies:
+  enabled: true
+  
+  # Политики для TAO API
+  taoApi:
+    ingress:
+      - from:
+        - namespaceSelector:
+            matchLabels:
+              name: "aios-tao"
+        - namespaceSelector:
+            matchLabels:
+              name: "aios-agents"
+        ports:
+          - protocol: TCP
+            port: 3000
+    
+    egress:
+      - to: []
+        ports:
+          - protocol: TCP
+            port: 443  # NGC API
+          - protocol: TCP
+            port: 80   # HTTP
+
+# RBAC Configuration
+rbac:
+  enabled: true
+  
+  # ServiceAccount для TAO компонентов
+  serviceAccount:
+    create: true
+    name: "tao-service-account"
+    annotations: {}
+  
+  # Роли и привязки
+  roles:
+    - name: "tao-role"
+      rules:
+        - apiGroups: [""]
+          resources: ["pods", "services", "configmaps", "secrets"]
+          verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+        - apiGroups: ["apps"]
+          resources: ["deployments", "replicasets"]
+          verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  
+  roleBindings:
+    - name: "tao-rolebinding"
+      roleRef:
+        name: "tao-role"
+        kind: "Role"
+      subjects:
+        - kind: "ServiceAccount"
+          name: "tao-service-account"
+          namespace: "aios-tao"
+
+# Security Context
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  
+  # Capabilities
+  capabilities:
+    drop:
+      - ALL
+    add:
+      - NET_BIND_SERVICE
+
+# Pod Security Policy
+podSecurityPolicy:
+  enabled: true
+  spec:
+    privileged: false
+    allowPrivilegeEscalation: false
+    requiredDropCapabilities:
+      - ALL
+    volumes:
+      - 'configMap'
+      - 'emptyDir'
+      - 'projected'
+      - 'secret'
+      - 'downwardAPI'
+      - 'persistentVolumeClaim'
+    runAsUser:
+      rule: 'MustRunAsNonRoot'
+    seLinux:
+      rule: 'RunAsAny'
+    fsGroup:
+      rule: 'RunAsAny'
+
+# Ingress Configuration
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  
+  hosts:
+    - host: tao-api.aios.local
+      paths:
+        - path: /
+          pathType: Prefix
+          service: tao-toolkit-api-service
+          port: 3000
+    
+    - host: tao-ui.aios.local
+      paths:
+        - path: /
+          pathType: Prefix
+          service: tao-toolkit-ui-service
+          port: 80
+  
+  tls:
+    - secretName: tao-tls-secret
+      hosts:
+        - tao-api.aios.local
+        - tao-ui.aios.local
+
+# Autoscaling
+autoscaling:
+  enabled: true
+  
+  # Horizontal Pod Autoscaler для TAO API
+  taoApi:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+    scaleUpPeriod: 60
+    scaleDownPeriod: 300
+  
+  # Vertical Pod Autoscaler
+  verticalPodAutoscaler:
+    enabled: true
+    updateMode: "Auto"
+    resourcePolicy:
+      containerPolicies:
+        - containerName: tao-api
+          maxAllowed:
+            cpu: "16"
+            memory: "64Gi"
+            nvidia.com/gpu: 8
+          minAllowed:
+            cpu: "2"
+            memory: "8Gi"
+            nvidia.com/gpu: 1
+
+# Backup Configuration
+backup:
+  enabled: true
+  
+  # Конфигурация бэкапа данных
+  data:
+    enabled: true
+    schedule: "0 2 * * *"  # Ежедневно в 2 AM
+    retention: "30d"
+    storageClass: "standard"
+    storage: "100Gi"
+  
+  # Конфигурация бэкапа моделей
+  models:
+    enabled: true
+    schedule: "0 3 * * 0"  # Еженедельно в воскресенье в 3 AM
+    retention: "90d"
+    storageClass: "fast-ssd"
+    storage: "500Gi"
+
+# MLOps Workflows Configuration
+mlops_workflows:
+  # Автоматическое обучение
+  automated_training:
+    enabled: true
+    triggers:
+      - type: "cron"
+        schedule: "0 2 * * *"  # Ежедневно в 2 AM
+        description: "Daily model retraining"
+      
+      - type: "data_change"
+        dataset: "/datasets/training"
+        description: "Retrain when data changes"
+    
+    actions:
+      - train_new_model: true
+      - validate: true
+      - optimize: true
+      - deploy: true
+      - notify: true
+  
+  # Мониторинг производительности
+  performance_monitoring:
+    enabled: true
+    metrics:
+      - "accuracy"
+      - "latency"
+      - "throughput"
+      - "gpu_utilization"
+      - "memory_usage"
+    
+    alerts:
+      - metric: "accuracy"
+        threshold: 0.8
+        operator: "lt"
+        severity: "warning"
+      
+      - metric: "latency"
+        threshold: 100
+        operator: "gt"
+        severity: "critical"
+      
+      - metric: "gpu_utilization"
+        threshold: 95
+        operator: "gt"
+        severity: "warning"
+
+# Resource Quotas
+resourceQuotas:
+  enabled: true
+  
+  # Лимиты ресурсов для namespace
+  limits:
+    requests.cpu: "20"
+    requests.memory: "100Gi"
+    limits.cpu: "40"
+    limits.memory: "200Gi"
+    persistentvolumeclaims: "10"
+    requests.storage: "5Ti"
+    nvidia.com/gpu: "20"
+
+# Limit Ranges
+limitRanges:
+  enabled: true
+  
+  # Лимиты для подов
+  default:
+    cpu: "2"
+    memory: "4Gi"
+  
+  defaultRequest:
+    cpu: "100m"
+    memory: "128Mi"
+  
+  max:
+    cpu: "16"
+    memory: "64Gi"
+    nvidia.com/gpu: "8"
+  
+  min:
+    cpu: "50m"
+    memory: "64Mi"

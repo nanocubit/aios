@@ -1,0 +1,289 @@
+# AIOS System Configuration
+# Technical computing system configuration file
+
+system:
+  # System-wide settings
+  max_graphs: 1000
+  max_memory_mb: 8192
+  execution_timeout_seconds: 300
+  enable_distributed_execution: false
+  
+  # Threading configuration
+  num_workers: 4
+  thread_pool_size: 8
+  max_concurrent_operations: 100
+
+execution:
+  # Execution engine settings
+  default_mode: "asynchronous"
+  default_optimization: "basic"
+  
+  # Streaming configuration
+  default_partition_size_mb: 1024
+  max_concurrent_partitions: 8
+  enable_streaming: true
+  streaming_buffer_size_mb: 64
+  
+  # Parallel execution
+  parallel_executor:
+    enabled: true
+    max_workers: 16
+    queue_size: 1000
+    worker_timeout_ms: 30000
+
+resilience:
+  # Circuit breaker configuration
+  circuit_breaker:
+    enabled: true
+    failure_threshold: 5
+    timeout_seconds: 30
+    success_threshold: 3
+    half_open_max_calls: 10
+  
+  # Rate limiting
+  rate_limiter:
+    enabled: true
+    requests_per_second: 100
+    burst_size: 10
+    refill_rate_ms: 10
+  
+  # Retry policy
+  retry_policy:
+    enabled: true
+    max_attempts: 3
+    base_delay_ms: 100
+    max_delay_ms: 5000
+    backoff_multiplier: 2.0
+    jitter: true
+  
+  # Bulkhead pattern
+  bulkhead:
+    enabled: true
+    max_concurrent: 10
+    queue_size: 50
+    timeout_ms: 5000
+
+telemetry:
+  # Metrics collection
+  enable_metrics: true
+  metrics_interval_seconds: 60
+  retention_hours: 24
+  
+  # Performance monitoring
+  enable_performance_monitoring: true
+  performance_history_size: 10000
+  percentiles: [0.5, 0.9, 0.95, 0.99]
+  
+  # Event logging
+  enable_event_logging: true
+  log_level: "info"
+  max_events: 10000
+  event_retention_hours: 72
+  
+  # Export configuration
+  prometheus:
+    enabled: false
+    endpoint: "http://localhost:9090/metrics"
+    interval_seconds: 30
+  
+  jaeger:
+    enabled: false
+    endpoint: "http://localhost:14268/api/traces"
+    service_name: "aios"
+
+hardware:
+  # Hardware providers
+  cpu:
+    enabled: true
+    optimization_level: "basic"
+    vectorization: true
+  
+  gpu:
+    enabled: false
+    devices: []
+    memory_fraction: 0.8
+    allow_growth: true
+    cuda_version: "12.3"
+  
+  tpu:
+    enabled: false
+    tpu_version: "v4"
+    num_chips: 1
+  
+  qpu:
+    enabled: false
+    provider: "ibm"
+    num_qubits: 27
+
+security:
+  # Security settings
+  enabled: true
+  policy_file: ""
+  encryption_key: ""
+  
+  # Authentication
+  authentication:
+    enabled: false
+    method: "jwt"
+    secret_key: ""
+    token_expiry_hours: 24
+  
+  # Authorization
+  authorization:
+    enabled: false
+    rbac_enabled: false
+    default_permissions: ["read", "write", "execute"]
+
+logging:
+  # Logging configuration
+  level: "info"
+  format: "json"
+  
+  # File logging
+  file:
+    enabled: true
+    path: "/var/log/aios/aios.log"
+    max_size_mb: 100
+    max_files: 10
+    rotation: "daily"
+  
+  # Console logging
+  console:
+    enabled: true
+    colored: true
+    timestamp_format: "2006-01-02 15:04:05"
+  
+  # Structured logging
+  structured:
+    enabled: true
+    include_caller: true
+    include_stack_trace: false
+    fields: ["timestamp", "level", "component", "message", "metadata"]
+
+network:
+  # Network configuration
+  bind_address: "0.0.0.0"
+  bind_port: 8080
+  
+  # HTTP server
+  http:
+    enabled: true
+    max_connections: 1000
+    read_timeout_ms: 30000
+    write_timeout_ms: 30000
+    idle_timeout_ms: 60000
+  
+  # gRPC server
+  grpc:
+    enabled: false
+    port: 50051
+    max_message_size_mb: 100
+    max_concurrent_streams: 1000
+
+storage:
+  # Storage configuration
+  type: "file"
+  
+  # File storage
+  file:
+    base_path: "/var/lib/aios"
+    create_directories: true
+  
+  # Database storage (optional)
+  database:
+    enabled: false
+    type: "sqlite"
+    connection_string: "file:/var/lib/aios/aios.db"
+    max_connections: 10
+    connection_timeout_ms: 5000
+
+cache:
+  # Cache configuration
+  enabled: true
+  type: "memory"
+  
+  # Memory cache
+  memory:
+    max_size_mb: 512
+    ttl_seconds: 3600
+    cleanup_interval_seconds: 300
+  
+  # Redis cache (optional)
+  redis:
+    enabled: false
+    address: "localhost:6379"
+    password: ""
+    database: 0
+    max_connections: 10
+
+development:
+  # Development settings
+  debug_mode: false
+  enable_profiling: false
+  enable_tracing: false
+  
+  # Testing
+  mock_hardware: false
+  mock_dependencies: false
+  test_data_path: "./test_data"
+  
+  # Hot reload
+  enable_hot_reload: false
+  watch_config_changes: false
+  reload_interval_seconds: 5
+
+# Environment-specific overrides
+environments:
+  development:
+    system:
+      num_workers: 2
+      max_memory_mb: 1024
+    
+    logging:
+      level: "debug"
+      console:
+        colored: true
+    
+    telemetry:
+      enable_metrics: true
+      metrics_interval_seconds: 10
+  
+  testing:
+    system:
+      num_workers: 1
+      max_memory_mb: 512
+    
+    logging:
+      level: "warning"
+      file:
+        enabled: false
+    
+    resilience:
+      circuit_breaker:
+        failure_threshold: 3
+        timeout_seconds: 5
+  
+  production:
+    system:
+      num_workers: 8
+      max_memory_mb: 16384
+    
+    logging:
+      level: "info"
+      file:
+        enabled: true
+        max_size_mb: 500
+        max_files: 50
+    
+    security:
+      enabled: true
+      authentication:
+        enabled: true
+      authorization:
+        enabled: true
+    
+    telemetry:
+      prometheus:
+        enabled: true
+      jaeger:
+        enabled: true

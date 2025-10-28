@@ -1,0 +1,666 @@
+
+# NVIDIA DGX Cloud Deployment Configuration for AIOS Enterprise
+# Production-ready Kubernetes manifests with GPU optimization
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aios-enterprise
+  labels:
+    name: aios-enterprise
+    environment: production
+    security-level: enterprise
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aios-enterprise-sa
+  namespace: aios-enterprise
+  annotations:
+    iam.amazonaws.com/role: "aios-enterprise-role"
+    eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT:role/aios-enterprise-role"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aios-enterprise-role
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "configmaps", "secrets"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["k8s.cni.cncf.io"]
+  resources: ["network-attachment-definitions"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aios-enterprise-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: aios-enterprise-role
+subjects:
+- kind: ServiceAccount
+  name: aios-enterprise-sa
+  namespace: aios-enterprise
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aios-enterprise-config
+  namespace: aios-enterprise
+data:
+  AIOS_ENV: "production"
+  LOG_LEVEL: "INFO"
+  NIM_ENDPOINT: "https://nim.api.nvidia.com/v1"
+  NEMO_ENDPOINT: "https://api.ngc.nvidia.com/v2"
+  OMNIVERSE_ENDPOINT: "wss://omniverse.nvidia.com/ws"
+  REDIS_URL: "redis://redis-cluster:6379"
+  PROMETHEUS_URL: "http://prometheus:9090"
+  GRAFANA_URL: "http://grafana:3000"
+  JAEGER_ENDPOINT: "http://jaeger-collector:14268/api/traces"
+  VAULT_ADDR: "https://vault.internal:8200"
+  GPU_MEMORY_FRACTION: "0.8"
+  NVLINK_ENABLED: "true"
+  HIPAA_COMPLIANCE: "true"
+  CIRCUIT_BREAKER_THRESHOLD: "5"
+  CIRCUIT_BREAKER_TIMEOUT: "60"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aios-enterprise-secrets
+  namespace: aios-enterprise
+type: Opaque
+data:
+  NVIDIA_API_KEY: <base64-encoded-nvidia-api-key>
+  NGC_API_KEY: <base64-encoded-ngc-api-key>
+  OMNIVERSE_TOKEN: <base64-encoded-omniverse-token>
+  REDIS_PASSWORD: <base64-encoded-redis-password>
+  VAULT_TOKEN: <base64-encoded-vault-token>
+  HIPAA_ENCRYPTION_KEY: <base64-encoded-encryption-key>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aios-nim-nodes
+  namespace: aios-enterprise
+  labels:
+    app: aios-nim
+    component: inference
+    tier: compute
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: aios-nim
+  template:
+    metadata:
+      labels:
+        app: aios-nim
+        component: inference
+        tier: compute
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+        prometheus.io/scheme: "http"
+        fluentd.org/include: "true"
+        fluentd.org/exclude: "false"
+    spec:
+      serviceAccountName: aios-enterprise-sa
+      nodeSelector:
+        accelerator: nvidia-tesla-a100
+        node-type: dgx-cloud
+      tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+      - key: "dedicated"
+        operator: "Equal"
+        value: "aios-enterprise"
+        effect: "NoSchedule"
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - aios-nim
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: nim-node
+        image: aios/nim-enterprise:latest
+        imagePullPolicy: Always
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        - name: metrics
+          containerPort: 9090
+          protocol: TCP
+        - name: health
+          containerPort: 8081
+          protocol: TCP
+        env:
+        - name: AIOS_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: AIOS_ENV
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: LOG_LEVEL
+        - name: NIM_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: NIM_ENDPOINT
+        - name: NVIDIA_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aios-enterprise-secrets
+              key: NVIDIA_API_KEY
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: REDIS_URL
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: aios-enterprise-secrets
+              key: REDIS_PASSWORD
+        - name: GPU_MEMORY_FRACTION
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: GPU_MEMORY_FRACTION
+        - name: NVLINK_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: NVLINK_ENABLED
+        - name: HIPAA_COMPLIANCE
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: HIPAA_COMPLIANCE
+        - name: HIPAA_ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aios-enterprise-secrets
+              key: HIPAA_ENCRYPTION_KEY
+        - name: CIRCUIT_BREAKER_THRESHOLD
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: CIRCUIT_BREAKER_THRESHOLD
+        - name: CIRCUIT_BREAKER_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: CIRCUIT_BREAKER_TIMEOUT
+        - name: PROMETHEUS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: PROMETHEUS_URL
+        - name: JAEGER_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: JAEGER_ENDPOINT
+        resources:
+          requests:
+            memory: "16Gi"
+            cpu: "4000m"
+            nvidia.com/gpu: 2
+            ephemeral-storage: "10Gi"
+          limits:
+            memory: "32Gi"
+            cpu: "8000m"
+            nvidia.com/gpu: 2
+            ephemeral-storage: "20Gi"
+        volumeMounts:
+        - name: model-cache
+          mountPath: /app/cache/models
+          subPath: models
+        - name: temp-storage
+          mountPath: /tmp
+        - name: log-storage
+          mountPath: /app/logs
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: health
+            scheme: HTTP
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+          successThreshold: 1
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: health
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+          successThreshold: 1
+        startupProbe:
+          httpGet:
+            path: /startup
+            port: health
+            scheme: HTTP
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 30
+          successThreshold: 1
+      volumes:
+      - name: model-cache
+        persistentVolumeClaim:
+          claimName: aios-model-cache-pvc
+      - name: temp-storage
+        emptyDir:
+          sizeLimit: 5Gi
+      - name: log-storage
+        emptyDir:
+          sizeLimit: 2Gi
+      terminationGracePeriodSeconds: 120
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aios-nemo-training
+  namespace: aios-enterprise
+  labels:
+    app: aios-nemo
+    component: training
+    tier: compute
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: aios-nemo
+  template:
+    metadata:
+      labels:
+        app: aios-nemo
+        component: training
+        tier: compute
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9091"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: aios-enterprise-sa
+      nodeSelector:
+        accelerator: nvidia-tesla-a100
+        node-type: dgx-cloud
+      tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+      containers:
+      - name: nemo-trainer
+        image: aios/nemo-enterprise:latest
+        imagePullPolicy: Always
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        - name: metrics
+          containerPort: 9091
+          protocol: TCP
+        env:
+        - name: AIOS_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: AIOS_ENV
+        - name: NEMO_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: NEMO_ENDPOINT
+        - name: NGC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aios-enterprise-secrets
+              key: NGC_API_KEY
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: REDIS_URL
+        - name: PROMETHEUS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: PROMETHEUS_URL
+        resources:
+          requests:
+            memory: "64Gi"
+            cpu: "16000m"
+            nvidia.com/gpu: 8
+            ephemeral-storage: "100Gi"
+          limits:
+            memory: "128Gi"
+            cpu: "32000m"
+            nvidia.com/gpu: 8
+            ephemeral-storage: "500Gi"
+        volumeMounts:
+        - name: training-data
+          mountPath: /data/training
+          subPath: training
+        - name: model-storage
+          mountPath: /data/models
+          subPath: models
+        - name: checkpoint-storage
+          mountPath: /data/checkpoints
+          subPath: checkpoints
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+      volumes:
+      - name: training-data
+        persistentVolumeClaim:
+          claimName: aios-training-data-pvc
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: aios-model-storage-pvc
+      - name: checkpoint-storage
+        persistentVolumeClaim:
+          claimName: aios-checkpoint-storage-pvc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aios-omniverse
+  namespace: aios-enterprise
+  labels:
+    app: aios-omniverse
+    component: digital-twin
+    tier: compute
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: aios-omniverse
+  template:
+    metadata:
+      labels:
+        app: aios-omniverse
+        component: digital-twin
+        tier: compute
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9092"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: aios-enterprise-sa
+      nodeSelector:
+        accelerator: nvidia-tesla-a100
+        node-type: dgx-cloud
+      tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+      containers:
+      - name: omniverse-engine
+        image: aios/omniverse-enterprise:latest
+        imagePullPolicy: Always
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        - name: websocket
+          containerPort: 8081
+          protocol: TCP
+        - name: metrics
+          containerPort: 9092
+          protocol: TCP
+        env:
+        - name: AIOS_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: AIOS_ENV
+        - name: OMNIVERSE_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: OMNIVERSE_ENDPOINT
+        - name: OMNIVERSE_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: aios-enterprise-secrets
+              key: OMNIVERSE_TOKEN
+        - name: REDIS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: REDIS_URL
+        - name: PROMETHEUS_URL
+          valueFrom:
+            configMapKeyRef:
+              name: aios-enterprise-config
+              key: PROMETHEUS_URL
+        resources:
+          requests:
+            memory: "32Gi"
+            cpu: "8000m"
+            nvidia.com/gpu: 4
+            ephemeral-storage: "50Gi"
+          limits:
+            memory: "64Gi"
+            cpu: "16000m"
+            nvidia.com/gpu: 4
+            ephemeral-storage: "200Gi"
+        volumeMounts:
+        - name: omniverse-data
+          mountPath: /data/omniverse
+          subPath: omniverse
+        - name: cad-storage
+          mountPath: /data/cad
+          subPath: cad
+        - name: simulation-storage
+          mountPath: /data/simulations
+          subPath: simulations
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 45
+          periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+      volumes:
+      - name: omniverse-data
+        persistentVolumeClaim:
+          claimName: aios-omniverse-data-pvc
+      - name: cad-storage
+        persistentVolumeClaim:
+          claimName: aios-cad-storage-pvc
+      - name: simulation-storage
+        persistentVolumeClaim:
+          claimName: aios-simulation-storage-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aios-nim-service
+  namespace: aios-enterprise
+  labels:
+    app: aios-nim
+    component: inference
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9090"
+    service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+    service.beta.kubernetes.io/aws-load-balancer-internal: "true"
+spec:
+  type: LoadBalancer
+  loadBalancerClass: service.k8s.aws/nlb
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+  - name: https
+    port: 443
+    targetPort: http
+    protocol: TCP
+  - name: metrics
+    port: 9090
+    targetPort: metrics
+    protocol: TCP
+  selector:
+    app: aios-nim
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aios-nemo-service
+  namespace: aios-enterprise
+  labels:
+    app: aios-nemo
+    component: training
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+    protocol: TCP
+  - name: metrics
+    port: 9091
+    targetPort: metrics
+    protocol: TCP
+  selector:
+    app: aios-nemo
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aios-omniverse-service
+  namespace: aios-enterprise
+  labels:
+    app: aios-omniverse
+    component: digital-twin
+spec:
+  type: LoadBalancer
+  loadBalancerClass: service.k8s.aws/nlb
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+  - name: websocket
+    port: 8081
+    targetPort: websocket
+    protocol: TCP
+  - name: metrics
+    port: 9092
+    targetPort: metrics
+    protocol: TCP
+  selector:
+    app: aios-omniverse
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aios-enterprise-ingress
+  namespace: aios-enterprise
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+spec:
+  tls:
+  - hosts:
+    - api.aios.enterprise.com
+    - training.aios.enterprise.com
+    - omniverse.aios.enterprise.com
+    secretName: aios-enterprise-tls
+  rules:
+  - host: api.aios.enterprise.com
+    http:
+      paths:
+      - path: /nim(/|$)(.*)
+        pathType: Prefix
+        backend:
+          service:
+            name: aios-nim-service
+            port:
+              number: 80
+  - host: training.aios.enterprise.com
+    http:
+      paths:
+      - path: /nemo(/|$)(.*)
+        pathType: Prefix
+        backend:
+          service:
+           
